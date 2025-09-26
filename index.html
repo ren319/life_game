@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>人生選択ゲーム</title>
+<style>
+  :root{
+    --bg:#0f1724; --card:#0b1220; --accent:#6ee7b7; --muted:#9aa6b2;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%; margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; background:
+    linear-gradient(180deg,#071021 0%, #0f1724 100%); color:#e6eef6;}
+  .wrap{max-width:880px;margin:28px auto;padding:20px;}
+  header{display:flex;align-items:center;gap:12px}
+  h1{font-size:20px;margin:0}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.03); padding:18px; border-radius:12px; box-shadow:0 6px 20px rgba(2,6,23,0.6);}
+  .scene{min-height:160px; display:flex; flex-direction:column; gap:14px; align-items:flex-start;}
+  .desc{font-size:16px;line-height:1.6;color:#dbeaf3}
+  .choices{display:flex;flex-direction:column;gap:10px;width:100%}
+  button.choice{
+    text-align:left;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);
+    background:transparent;color:inherit;font-size:15px;cursor:pointer; transition:transform .12s, background .12s;
+  }
+  button.choice:hover{transform:translateY(-3px); background:rgba(255,255,255,0.02)}
+  .stats{display:flex;gap:12px;margin-top:14px;flex-wrap:wrap}
+  .stat{flex:1;min-width:120px}
+  .label{font-size:12px;color:var(--muted)}
+  .bar{height:10px;background:rgba(255,255,255,0.04);border-radius:999px;margin-top:6px;overflow:hidden}
+  .bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#60a5fa)}
+  footer{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .controls{display:flex;gap:8px}
+  .btn{padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;cursor:pointer}
+  .center{display:flex;justify-content:center;align-items:center}
+  .ending{font-size:18px}
+  .meta{font-size:13px;color:var(--muted)}
+  @media (max-width:520px){
+    .wrap{padding:12px}
+    .desc{font-size:15px}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div style="width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,#0ea5a0,#6366f1)"></div>
+      <div>
+        <h1>人生選択ゲーム</h1>
+        <div class="meta">選択で物語が変わる。セーブは自動。</div>
+      </div>
+    </header>
+
+    <main style="margin-top:18px" class="card">
+      <div id="game" class="scene">
+        <div id="text" class="desc"></div>
+        <div id="choices" class="choices"></div>
+
+        <div class="stats" style="margin-top:6px">
+          <div class="stat">
+            <div class="label">お金</div>
+            <div class="bar"><i id="moneyBar" style="width:50%"></i></div>
+            <div class="small" id="moneyVal"></div>
+          </div>
+          <div class="stat">
+            <div class="label">健康</div>
+            <div class="bar"><i id="healthBar" style="width:50%"></i></div>
+            <div class="small" id="healthVal"></div>
+          </div>
+          <div class="stat">
+            <div class="label">幸せ</div>
+            <div class="bar"><i id="happyBar" style="width:50%"></i></div>
+            <div class="small" id="happyVal"></div>
+          </div>
+        </div>
+
+        <footer>
+          <div class="small">ターン: <span id="turn">0</span></div>
+          <div class="controls">
+            <button id="undoBtn" class="btn">戻す</button>
+            <button id="restartBtn" class="btn">最初から</button>
+            <button id="exportBtn" class="btn">セーブをコピー</button>
+          </div>
+        </footer>
+      </div>
+
+      <div id="endingModal" style="display:none;margin-top:12px" class="card">
+        <div class="ending" id="endingTitle"></div>
+        <div class="desc" id="endingText" style="margin-top:8px"></div>
+        <div style="margin-top:10px" class="center">
+          <button id="playAgain" class="btn">もう一度遊ぶ</button>
+        </div>
+      </div>
+
+    </main>
+
+    <div style="margin-top:14px;color:var(--muted);font-size:13px">※これはサンプル。シナリオは自由に編集できます。</div>
+  </div>
+
+<script>
+/*
+ シンプルな分岐ゲームエンジン（一本化）
+ state:
+  - id: current scene id
+  - money, health, happy: 0..100
+  - history: stack of past states for undo
+  - turn: number
+*/
+
+const scenes = {
+  start: {
+    title: "はじまり",
+    text: "あなたの人生がここから始まる。高校を卒業して、最初の選択だ。何を選ぶ？",
+    choices: [
+      {text:"大学に進学する（学費がかかる）", next:"uni", effects:{money:-30, health:0, happy:+10}},
+      {text:"就職して働く（収入はすぐ）", next:"job", effects:{money:+20, health:-5, happy:0}},
+      {text:"世界一周の旅に出る（経験重視）", next:"travel", effects:{money:-40, health:-5, happy:+20}}
+    ]
+  },
+  uni: {
+    text: "大学生活。勉強かサークルかアルバイト、どう過ごす？",
+    choices: [
+      {text:"勉強に集中していい成績を取る", next:"grad", effects:{money:-10, health:0, happy:+5}},
+      {text:"サークルで友達を作る", next:"friends", effects:{money:-5, health:+2, happy:+10}},
+      {text:"アルバイトを多めにして貯金", next:"save", effects:{money:+25, health:-5, happy:-2}}
+    ]
+  },
+  job: {
+    text: "就職先は2つ。安定した会社か、スタートアップか。",
+    choices: [
+      {text:"安定企業（給料は普通）", next:"stable", effects:{money:+10, health:0, happy:+2}},
+      {text:"スタートアップ（リスク大）", next:"startup", effects:{money:+5, health:-3, happy:+5}}
+    ]
+  },
+  travel: {
+    text: "旅の途中である出会い。新しいスキルを学ぶか、帰国して仕事を探すか。",
+    choices: [
+      {text:"現地で働きながらスキルを学ぶ", next:"skill", effects:{money:+5, health:-5, happy:+10}},
+      {text:"帰国して就職活動を始める", next:"job", effects:{money:-5, health:0, happy:-2}}
+    ]
+  },
+  friends: {
+    text: "友達ができた。誘われて趣味のプロジェクトに参加する？",
+    choices: [
+      {text:"参加して交流を深める", next:"project", effects:{money:-5, health:+2, happy:+12}},
+      {text:"断って就職活動に専念する", next:"job", effects:{money:0, health:0, happy:-3}}
+    ]
+  },
+  save: {
+    text: "貯金が増えてきた。将来のために何をする？",
+    choices: [
+      {text:"投資で増やしてみる（リスク有）", next:"invest", effects:{money:+20, health:0, happy:0}},
+      {text:"堅実に貯め続ける", next:"grad", effects:{money:+5, health:0, happy:0}}
+    ]
+  },
+  grad: {
+    text: "卒業後、研究職か企業か。人生の安定を求めるか挑戦か。",
+    choices: [
+      {text:"研究職（好きな分野を深める）", next:"research", effects:{money:-5, health:0, happy:+10}},
+      {text:"企業でキャリアを積む", next:"career", effects:{money:+15, health:0, happy:+5}}
+    ]
+  },
+  stable: {
+    text: "安定だが刺激は少ない毎日。昇進のチャンスが来た。",
+    choices: [
+      {text:"昇進を受ける（責任増）", next:"boss", effects:{money:+25, health:-8, happy:+5}},
+      {text:"今のまま働き続ける", next:"family", effects:{money:+5, health:+2, happy:+2}}
+    ]
+  },
+  startup: {
+    text: "大成功の可能性もあるが、過酷な日々。仲間と意見が割れる。",
+    choices: [
+      {text:"仲間と続ける（挑戦）", next:"success", effects:{money:+40, health:-15, happy:+15}},
+      {text:"離れて安定を選ぶ", next:"stable", effects:{money:+0, health:+5, happy:-3}}
+    ]
+  },
+  skill: {
+    text: "習得したスキルを活かして何をする？",
+    choices: [
+      {text:"フリーランスとして独立", next:"freelance", effects:{money:+10, health:-5, happy:+8}},
+      {text:"企業の専門職に就く", next:"career", effects:{money:+15, health:0, happy:+5}}
+    ]
+  },
+  project: {
+    text: "プロジェクトは成功し、小さな利益と評判を得た。",
+    choices: [
+      {text:"そのまま続けて会社にする", next:"entrepreneur", effects:{money:+30, health:-10, happy:+20}},
+      {text:"趣味として続ける", next:"family", effects:{money:+5, health:+2, happy:+8}}
+    ]
+  },
+  invest: {
+    text: "投資の結果が出た。運が良ければ大もうけ、悪ければ損失だ。",
+    choices: [
+      {text:"まとまった儲けが出た！（成功）", next:"rich", effects:{money:+60, health:0, happy:+10}},
+      {text:"損失が出た（失敗）", next:"debt", effects:{money:-50, health:0, happy:-10}}
+    ]
+  },
+  research: {
+    text: "研究は奥が深い。平穏な満足と時々の挫折。",
+    choices: [
+      {text:"学会で評価される", next:"respected", effects:{money:+10, health:0, happy:+12}},
+      {text:"安定収入を求め企業へ移る", next:"career", effects:{money:+10, health:+1, happy:-2}}
+    ]
+  },
+  career: {
+    text: "仕事を続けていく中で、家族と仕事のバランスを考える時が来た。",
+    choices: [
+      {text:"家族を優先して働き方を減らす", next:"family", effects:{money:-10, health:+10, happy:+15}},
+      {text:"仕事を優先してキャリアを伸ばす", next:"boss", effects:{money:+30, health:-10, happy:+2}}
+    ]
+  },
+  boss: {
+    text: "責任ある立場に。プレッシャーが大きいが収入は安定。",
+    choices: [
+      {text:"健康をないがしろにして働く", next:"burnout", effects:{money:+20, health:-30, happy:-10}},
+      {text:"部下に仕事を任せて自分は調整役に回る", next:"respected", effects:{money:+10, health:+5, happy:+8}}
+    ]
+  },
+  family: {
+    text: "家庭を持ち、穏やかな日々。子どもとの時間はかけがえない。",
+    choices: [
+      {text:"郊外で静かに暮らす", next:"calm", effects:{money:-5, health:+10, happy:+15}},
+      {text:"都会で忙しく過ごす", next:"busy", effects:{money:+10, health:-5, happy:+3}}
+    ]
+  },
+  success: {
+    text: "スタートアップが注目を浴びた。今が勝負だ。",
+    choices: [
+      {text:"IPOで一気に資産を得る", next:"rich", effects:{money:+80, health:-10, happy:+20}},
+      {text:"仲間と会社を続ける小規模経営", next:"entrepreneur", effects:{money:+30, health:-8, happy:+12}}
+    ]
+  },
+  freelance: {
+    text: "自由な働き方だが収入の波がある。",
+    choices: [
+      {text:"大きな案件を取り成功", next:"rich", effects:{money:+50, health:-5, happy:+12}},
+      {text:"仕事が少なく苦しい", next:"debt", effects:{money:-30, health:-5, happy:-8}}
+    ]
+  },
+  entrepreneur: {
+    text: "自分の会社を持つ。成功か失敗かはこれから。",
+    choices: [
+      {text:"堅実に黒字化して安定", next:"respected", effects:{money:+30, health:-5, happy:+10}},
+      {text:"過労で倒れる", next:"burnout", effects:{money:+5, health:-40, happy:-20}}
+    ]
+  },
+  rich: {
+    text: "経済的に余裕のある人生。選択は自由だ。",
+    choices: [
+      {text:"社会貢献に時間を使う", next:"philanthropy", effects:{money:-10, health:+5, happy:+20}},
+      {text:"贅沢に暮らす", next:"luxury", effects:{money:-20, health:-5, happy:+8}}
+    ]
+  },
+  debt: {
+    text: "借金や経済的困窮に直面する。立て直しは可能か？",
+    choices: [
+      {text:"節約して返済に集中", next:"rebuild", effects:{money:+10, health:-2, happy:-5}},
+      {text:"周囲に相談して支援を受ける", next:"helped", effects:{money:+20, health:+2, happy:+5}}
+    ]
+  },
+  respected: {
+    text: "周囲から尊敬され、安定した生活を得た。穏やかな最終章に向かう。",
+    choices: [
+      {text:"静かに余生を楽しむ（エンディング）", next:"ending_respected", effects:{}},
+      {text:"若い人を育てる（エンディング）", next:"ending_mentor", effects:{}}
+    ]
+  },
+  burnout: {
+    text: "健康が限界に達した。立ち止まる必要がある。",
+    choices: [
+      {text:"治療に専念して回復を目指す", next:"recovery", effects:{health:+30, money:-10, happy:+5}},
+      {text:"そのまま働き続ける（危険）", next:"ending_burnout", effects:{}}
+    ]
+  },
+  recovery: {
+    text: "回復した。人生を再設計するチャンスだ。",
+    choices: [
+      {text:"穏やかな暮らしを選ぶ", next:"calm", effects:{happy:+10}},
+      {text:"再び挑戦する", next:"startup", effects:{happy:+2, health:-3}}
+    ]
+  },
+  calm: { text:"静かな幸せな余生を過ごした。", choices: [{text:"（エンディングへ）", next:"ending_calm", effects:{}}]},
+  busy: { text:"忙しいが充実した人生を送った。", choices: [{text:"（エンディングへ）", next:"ending_busy", effects:{}}]},
+  philanthropy: { text:"人助けで深い満足を得た。", choices: [{text:"（エンディングへ）", next:"ending_philanthropy", effects:{}}]},
+  luxury: { text:"豪華な暮らしを楽しんだ。", choices: [{text:"（エンディングへ）", next:"ending_luxury", effects:{}}]},
+  helped: { text:"周囲の支援で立ち直った。", choices: [{text:"（エンディングへ）", next:"ending_helped", effects:{}}]},
+  rebuild: { text:"努力で少しずつ立て直した。", choices: [{text:"（エンディングへ）", next:"ending_rebuild", effects:{}}]}
+};
+
+/* Endings text */
+const endings = {
+  ending_respected: {title:"尊敬される人生", text:"研究や仕事で評価され、落ち着いた満足のある人生でした。"},
+  ending_mentor: {title:"師となる人生", text:"若い人を育てることで知識と経験が次世代に引き継がれました。"},
+  ending_burnout: {title:"燃え尽きた人生", text:"無理を重ね体が追いつかず、早めのケアが必要でした。"},
+  ending_calm: {title:"穏やかな余生", text:"平穏で満ち足りた時間を過ごしました。"},
+  ending_busy: {title:"充実した仕事人生", text:"忙しさの中にも達成感がありました。"},
+  ending_philanthropy: {title:"贈与の人生", text:"社会に還元し、深い満足を得ました。"},
+  ending_luxury: {title:"豊かで華やかな人生", text:"贅沢を楽しみ、自由な時間を過ごしました。"},
+  ending_helped: {title:"助けられての再出発", text:"支えがあって立ち直ることができました。"},
+  ending_rebuild: {title:"立て直した人生", text:"困難を乗り越え、堅実に前へ進みました。"}
+};
+
+let state = {
+  id: "start",
+  money: 50,
+  health: 50,
+  happy: 50,
+  history: [],
+  turn: 0
+};
+
+const saveKey = "life-choice-save-v1";
+
+/* Utility */
+function clamp(v){ return Math.max(0, Math.min(100, Math.round(v))); }
+function persist(){ localStorage.setItem(saveKey, JSON.stringify(state)); }
+function loadSave(){
+  const s = localStorage.getItem(saveKey); 
+  if(s){ try{ state = JSON.parse(s); }catch(e){ console.warn(e); } }
+}
+
+/* Render */
+const textEl = document.getElementById("text");
+const choicesEl = document.getElementById("choices");
+const moneyBar = document.getElementById("moneyBar");
+const healthBar = document.getElementById("healthBar");
+const happyBar = document.getElementById("happyBar");
+const moneyVal = document.getElementById("moneyVal");
+const healthVal = document.getElementById("healthVal");
+const happyVal = document.getElementById("happyVal");
+const turnEl = document.getElementById("turn");
+
+function updateUI(){
+  const s = state;
+  moneyBar.style.width = s.money + "%";
+  healthBar.style.width = s.health + "%";
+  happyBar.style.width = s.happy + "%";
+  moneyVal.textContent = s.money + "/100";
+  healthVal.textContent = s.health + "/100";
+  happyVal.textContent = s.happy + "/100";
+  turnEl.textContent = s.turn;
+}
+
+function renderScene(){
+  // check ending
+  if(state.id.startsWith("ending_")){
+    showEnding(state.id);
+    return;
+  }
+  const scene = scenes[state.id];
+  if(!scene){
+    textEl.textContent = "（行き先が見つかりません）";
+    choicesEl.innerHTML = "";
+    return;
+  }
+  textEl.textContent = scene.text;
+  choicesEl.innerHTML = "";
+  scene.choices.forEach((c, idx) => {
+    const b = document.createElement("button");
+    b.className = "choice";
+    b.innerHTML = `<strong>${String.fromCharCode(65+idx)}.</strong> ${c.text}`;
+    b.onclick = ()=> choose(c);
+    choicesEl.appendChild(b);
+  });
+  updateUI();
+}
+
+/* Choice handling */
+function choose(choice){
+  // save history for undo
+  state.history.push(JSON.parse(JSON.stringify({
+    id: state.id, money: state.money, health: state.health, happy: state.happy, turn: state.turn
+  })));
+  // apply effects
+  const ef = choice.effects || {};
+  state.money = clamp(state.money + (ef.money || 0));
+  state.health = clamp(state.health + (ef.health || 0));
+  state.happy = clamp(state.happy + (ef.happy || 0));
+  state.turn = state.turn + 1;
+  state.id = choice.next || state.id;
+  persist();
+  // small delay for UX
+  setTimeout(()=> {
+    if(state.id.startsWith("ending_") || !scenes[state.id]){
+      showEnding(state.id);
+    } else {
+      renderScene();
+    }
+  }, 180);
+}
+
+/* Undo */
+document.getElementById("undoBtn").onclick = ()=> {
+  if(state.history.length === 0) return alert("戻せる履歴がありません。");
+  const prev = state.history.pop();
+  state.id = prev.id; state.money = prev.money; state.health = prev.health; state.happy = prev.happy; state.turn = prev.turn;
+  persist(); renderScene();
+};
+
+/* Restart */
+document.getElementById("restartBtn").onclick = ()=> {
+  if(!confirm("本当に最初からやり直しますか？（現在のセーブを上書きします）")) return;
+  state = {id:"start", money:50, health:50, happy:50, history:[], turn:0};
+  persist(); document.getElementById("endingModal").style.display = "none"; renderScene();
+};
+
+/* Export save (copy JSON) */
+document.getElementById("exportBtn").onclick = ()=> {
+  const txt = JSON.stringify(state);
+  navigator.clipboard?.writeText(txt).then(()=> alert("セーブ内容をコピーしました。"), ()=> {
+    prompt("セーブデータ（コピーして保存してください）", txt);
+  });
+};
+
+/* Ending display */
+function showEnding(endId){
+  const modal = document.getElementById("endingModal");
+  const title = document.getElementById("endingTitle");
+  const text = document.getElementById("endingText");
+  if(endings[endId]){
+    title.textContent = endings[endId].title;
+    text.textContent = endings[endId].text + `（最終ステータス — お金:${state.money} 健康:${state.health} 幸せ:${state.happy}）`;
+  } else {
+    title.textContent = "物語の終わり";
+    text.textContent = "特別な結末に到達しました。";
+  }
+  modal.style.display = "block";
+  // hide main choices
+  choicesEl.innerHTML = "";
+  textEl.textContent = "―― 結末へ ――";
+}
+
+/* Play again button */
+document.getElementById("playAgain").onclick = ()=> {
+  state = {id:"start", money:50, health:50, happy:50, history:[], turn:0};
+  persist();
+  document.getElementById("endingModal").style.display = "none";
+  renderScene();
+};
+
+/* Load and start */
+loadSave();
+renderScene();
+
+</script>
+</body>
+</html>
